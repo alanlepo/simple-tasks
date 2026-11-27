@@ -307,6 +307,39 @@
     background: var(--surface2); color: var(--text); border: 1px solid var(--border2); border-radius: 8px;
     padding: 6px 12px; font-family: 'DM Sans', sans-serif; font-size: 12px; cursor: pointer;
   }
+  .task-body { cursor: pointer; }
+  .detail-sheet { max-height: 88vh; overflow-y: auto; padding-bottom: 36px; -webkit-overflow-scrolling: touch; }
+  .detail-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .status-pill { font-size: 10px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; padding: 3px 10px; border-radius: 20px; }
+  .status-pill.open { background: var(--accent-dim); color: var(--accent); }
+  .status-pill.done { background: var(--done-bg); color: var(--done-color); }
+  .detail-hint { font-size: 11px; color: var(--text3); }
+  .detail-title {
+    width: 100%; background: var(--surface2); border: 1px solid var(--border2); border-radius: 12px;
+    padding: 12px 14px; font-family: 'DM Serif Display', serif; font-size: 22px; line-height: 1.25;
+    color: var(--text); outline: none; transition: border-color .15s;
+  }
+  .detail-title:focus { border-color: var(--accent); }
+  .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0 4px; }
+  .dtile { background: var(--surface2); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+  .dtile.wide { grid-column: span 2; }
+  .dtile-label { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--text3); margin-bottom: 3px; }
+  .dtile-value { font-size: 13px; color: var(--text); line-height: 1.35; word-break: break-word; }
+  .detail-label { font-size: 10px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: var(--text3); margin: 18px 0 6px; }
+  .timeline { position: relative; padding-left: 20px; }
+  .timeline::before { content: ''; position: absolute; left: 5px; top: 10px; bottom: 10px; width: 1px; background: var(--border2); }
+  .tl-item { position: relative; padding: 6px 0; font-size: 13px; color: var(--text2); line-height: 1.4; }
+  .tl-item::before { content: ''; position: absolute; left: -20px; top: 11px; width: 9px; height: 9px; border-radius: 50%; background: var(--text3); border: 2px solid var(--surface); box-sizing: content-box; margin-left: -2px; }
+  .tl-item.completed::before { background: var(--done-color); }
+  .tl-item.reopened::before  { background: var(--accent); }
+  .tl-item.renamed::before   { background: #e0a64e; }
+  .tl-item b { color: var(--text); font-weight: 500; }
+  .tl-time { font-size: 11px; color: var(--text3); }
+  .detail-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; }
+  .dbtn { width: 100%; border-radius: 10px; padding: 13px; font-family: 'DM Sans', sans-serif; font-size: 14px; font-weight: 500; cursor: pointer; border: 1px solid var(--border2); background: var(--surface2); color: var(--text); }
+  .dbtn:active { opacity: .8; }
+  .dbtn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  .dbtn.danger { background: transparent; color: var(--red); border-color: rgba(224,90,78,.35); }
   .history-label {
     font-size: 10px; font-weight: 500; letter-spacing: .12em;
     text-transform: uppercase; color: var(--text3);
@@ -670,6 +703,21 @@
   <button class="sheet-submit" onclick="addTask()">Add task</button>
 </div>
 
+<!-- Task detail card -->
+<div class="sheet-overlay" id="detail-overlay" onclick="closeDetail()"></div>
+<div class="sheet detail-sheet" id="detail-sheet" aria-hidden="true">
+  <div class="sheet-handle"></div>
+  <div class="detail-head">
+    <span class="status-pill" id="detail-status"></span>
+    <span class="detail-hint">Tap the name to rename</span>
+  </div>
+  <input class="detail-title" id="detail-title" type="text" maxlength="120" autocomplete="off" aria-label="Task name">
+  <div class="detail-grid" id="detail-grid"></div>
+  <div class="detail-label">Activity</div>
+  <div class="timeline" id="detail-timeline"></div>
+  <div class="detail-actions" id="detail-actions"></div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -734,6 +782,7 @@ function load() {
   try {
     const parsed = JSON.parse(raw);
     tasks = Array.isArray(parsed) ? parsed : [];
+    tasks.forEach(ensureHistory);
   } catch(e) {
     // Unreadable data: keep a copy aside and never overwrite it silently
     try { localStorage.setItem(STORAGE_KEY + '_corrupt_copy', raw); } catch(_) {}
@@ -746,7 +795,17 @@ function seedSample() {
     { id: uid(), title: 'Take out garbage', created: daysAgo(2), done: false },
     { id: uid(), title: 'Buy milk', created: daysAgo(1), done: false },
   ];
+  tasks.forEach(ensureHistory);
   save();
+}
+
+// Every task keeps a log of what happened to it (created, done, reopened, renamed)
+function ensureHistory(t) {
+  if (!Array.isArray(t.history) || !t.history.length) {
+    t.history = [{ type: 'created', at: t.created }];
+    if (t.done) t.history.push({ type: 'completed', at: t.completedAt || t.created });
+  }
+  if (!t.updatedAt) t.updatedAt = t.history[t.history.length - 1].at;
 }
 
 function daysAgo(n) {
@@ -965,9 +1024,12 @@ function toggleTask(id) {
   if (!t) return;
   const willBeDone = !t.done;
   animateChange(() => {
+    const nowIso = new Date().toISOString();
     t.done = willBeDone;
-    if (willBeDone) t.completedAt = new Date().toISOString();
+    if (willBeDone) t.completedAt = nowIso;
     else delete t.completedAt;
+    t.history.push({ type: willBeDone ? 'completed' : 'reopened', at: nowIso });
+    t.updatedAt = nowIso;
     save();
     render();
   }, id, willBeDone ? 'complete' : 'reopen');
@@ -978,12 +1040,15 @@ function toggleTask(id) {
 function repeatTask(id) {
   const original = tasks.find(t => t.id === id);
   if (!original) return;
+  const nowIso = new Date().toISOString();
   const newTask = {
     id: uid(),
     title: original.title,
-    created: new Date().toISOString(),
+    created: nowIso,
+    updatedAt: nowIso,
     done: false,
     repeatedFrom: original.id,
+    history: [{ type: 'created', at: nowIso, repeatedFromTitle: original.title }],
   };
   const counts = readCounts();
   tasks.unshift(newTask);
@@ -1008,7 +1073,8 @@ function addTask() {
   const input = document.getElementById('task-input');
   const title = input.value.trim();
   if (!title) { input.focus(); return; }
-  const t = { id: uid(), title, created: new Date().toISOString(), done: false };
+  const nowIso = new Date().toISOString();
+  const t = { id: uid(), title, created: nowIso, updatedAt: nowIso, done: false, history: [{ type: 'created', at: nowIso }] };
   input.value = '';
   input.blur();
   closeSheet();
@@ -1223,6 +1289,7 @@ if ('serviceWorker' in navigator) {
     const { el, list, isDone, slot, dy } = drag;
     const id = el.dataset.id;
     drag = null;
+    window.__dragEndedAt = Date.now();
     list.classList.remove('drag-active');
 
     // Fade the slot marker away
@@ -1253,10 +1320,22 @@ if ('serviceWorker' in navigator) {
 
 // ---------- Version & changelog ----------
 // To release an update: bump APP_VERSION and add a new entry at the TOP of CHANGELOG.
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const CHANGELOG = [
   {
-    version: '1.8.0', date: 'Nov 26, 2026', title: 'Never lose your tasks',
+    version: '1.9.0', date: 'Nov 26, 2026', title: 'Task cards',
+    changes: [
+      'Tap any task to open its own card',
+      'Rename a task right from its card',
+      'See when it was created, last updated, closed and reopened',
+      'Activity timeline shows everything that has happened to the task',
+      'Shows which task a repeat came from, and how many times a task was repeated',
+      'Mark done, reopen, repeat or delete from the card',
+      'Older tasks get a history built from the dates the app already had'
+    ]
+  },
+  {
+    version: '1.8.0', title: 'Never lose your tasks',
     changes: [
       'Backup reminder appears if you haven’t saved a copy in a week (or after lots of changes)',
       'One tap on “Back up now” sends a copy to Google Drive, email or your Downloads',
@@ -1500,6 +1579,13 @@ function importBackup(input) {
         const item = { id, title: t.title.trim().slice(0, 200), created, done: !!t.done };
         if (item.done && t.completedAt && !isNaN(new Date(t.completedAt))) item.completedAt = t.completedAt;
         if (t.repeatedFrom) item.repeatedFrom = String(t.repeatedFrom);
+        if (Array.isArray(t.history)) {
+          item.history = t.history
+            .filter(h => h && typeof h.type === 'string' && !isNaN(new Date(h.at)))
+            .map(h => ({ ...h }));
+        }
+        if (t.updatedAt && !isNaN(new Date(t.updatedAt))) item.updatedAt = t.updatedAt;
+        ensureHistory(item);
         incoming.push(item);
         added++;
       });
@@ -1596,6 +1682,7 @@ function restoreSnapshot(i) {
   snaps.unshift({ date: new Date().toISOString().slice(0, 10), label: 'Before restore', tasks: JSON.parse(JSON.stringify(tasks)) });
   writeSnaps(snaps);
   tasks = JSON.parse(JSON.stringify(sn.tasks));
+  tasks.forEach(ensureHistory);
   save();
   render();
   refreshDataPanel();
@@ -1603,6 +1690,160 @@ function restoreSnapshot(i) {
 }
 
 protectStorage();
+
+// ---------- Task detail card ----------
+let detailId = null;
+let detailChanged = false;
+
+function fmtDateTime(iso) {
+  const d = new Date(iso);
+  return fmtDate(iso) + ' \u00b7 ' + d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+}
+
+function lastEvent(t, type) {
+  for (let i = t.history.length - 1; i >= 0; i--) if (t.history[i].type === type) return t.history[i];
+  return null;
+}
+
+function openDetail(id) {
+  const t = tasks.find(x => x.id === id);
+  if (!t) return;
+  detailId = id;
+  detailChanged = false;
+  renderDetail();
+  document.getElementById('detail-overlay').classList.add('open');
+  const sheet = document.getElementById('detail-sheet');
+  sheet.classList.add('open');
+  sheet.setAttribute('aria-hidden', 'false');
+  sheet.scrollTop = 0;
+  history.pushState({ detail: true }, '');
+}
+
+function renderDetail() {
+  const t = tasks.find(x => x.id === detailId);
+  if (!t) return;
+  ensureHistory(t);
+
+  const pill = document.getElementById('detail-status');
+  pill.textContent = t.done ? 'Done' : 'Open';
+  pill.className = 'status-pill ' + (t.done ? 'done' : 'open');
+
+  const input = document.getElementById('detail-title');
+  if (document.activeElement !== input) input.value = t.title;
+
+  const tile = (label, value, wide) =>
+    '<div class="dtile' + (wide ? ' wide' : '') + '"><div class="dtile-label">' + label + '</div><div class="dtile-value">' + value + '</div></div>';
+  let tiles = tile('Created', fmtDateTime(t.created)) + tile('Last updated', fmtDateTime(t.updatedAt));
+  const closed = t.done ? lastEvent(t, 'completed') : null;
+  if (closed) tiles += tile('Closed', fmtDateTime(closed.at));
+  const reopened = lastEvent(t, 'reopened');
+  if (reopened) tiles += tile('Reopened', fmtDateTime(reopened.at));
+  if (t.repeatedFrom) {
+    const orig = tasks.find(x => x.id === t.repeatedFrom);
+    tiles += tile('Repeated from', orig ? '\u201c' + esc(orig.title) + '\u201d \u00b7 ' + fmtDate(orig.created) : '(a deleted task)', true);
+  }
+  const repeats = tasks.filter(x => x.repeatedFrom === t.id).length;
+  if (repeats) tiles += tile('Times repeated', repeats + (repeats === 1 ? ' time' : ' times'));
+  document.getElementById('detail-grid').innerHTML = tiles;
+
+  document.getElementById('detail-timeline').innerHTML = [...t.history].reverse().map(h => {
+    let text;
+    if (h.type === 'created') text = h.repeatedFromTitle ? 'Created as a repeat of <b>\u201c' + esc(h.repeatedFromTitle) + '\u201d</b>' : 'Created';
+    else if (h.type === 'completed') text = 'Marked <b>done</b>';
+    else if (h.type === 'reopened') text = '<b>Reopened</b>';
+    else if (h.type === 'renamed') text = 'Renamed from <b>\u201c' + esc(h.from || '') + '\u201d</b> to <b>\u201c' + esc(h.to || '') + '\u201d</b>';
+    else text = esc(h.type);
+    return '<div class="tl-item ' + esc(h.type) + '">' + text + '<div class="tl-time">' + fmtDateTime(h.at) + '</div></div>';
+  }).join('');
+
+  document.getElementById('detail-actions').innerHTML = t.done
+    ? '<button class="dbtn primary" onclick="detailAction(\'repeat\')">Repeat as new task</button>' +
+      '<button class="dbtn" onclick="detailAction(\'toggle\')">Reopen this task</button>' +
+      '<button class="dbtn danger" onclick="detailAction(\'delete\')">Delete task</button>'
+    : '<button class="dbtn primary" onclick="detailAction(\'toggle\')">Mark done</button>' +
+      '<button class="dbtn danger" onclick="detailAction(\'delete\')">Delete task</button>';
+}
+
+// Save a new name (runs when you tap away, press Enter, or close the card)
+function commitTitle() {
+  const t = tasks.find(x => x.id === detailId);
+  const input = document.getElementById('detail-title');
+  if (!t) return;
+  const v = input.value.trim().replace(/\s+/g, ' ');
+  if (!v) { input.value = t.title; return; }
+  if (v === t.title) { input.value = v; return; }
+  const nowIso = new Date().toISOString();
+  t.history.push({ type: 'renamed', at: nowIso, from: t.title, to: v });
+  t.title = v;
+  t.updatedAt = nowIso;
+  save();
+  render();
+  detailChanged = true;
+  renderDetail();
+  showToast('Renamed \u2713');
+}
+
+document.getElementById('detail-title').addEventListener('blur', commitTitle);
+document.getElementById('detail-title').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); }
+  if (e.key === 'Escape') {
+    const t = tasks.find(x => x.id === detailId);
+    if (t) e.target.value = t.title;
+    e.target.blur();
+  }
+});
+
+function hideDetail() {
+  if (!detailId) return;
+  commitTitle();
+  const id = detailId, changed = detailChanged;
+  detailId = null;
+  document.getElementById('detail-overlay').classList.remove('open');
+  const sheet = document.getElementById('detail-sheet');
+  sheet.classList.remove('open');
+  sheet.setAttribute('aria-hidden', 'true');
+  if (changed) setTimeout(() => pulseTask(id), 350);
+}
+
+function closeDetail() {
+  if (history.state && history.state.detail) history.back();
+  else hideDetail();
+}
+window.addEventListener('popstate', () => hideDetail());
+
+function pulseTask(id) {
+  const el = document.querySelector('.task[data-id="' + id + '"]');
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  if (r.top < 130 || r.bottom > window.innerHeight - 20) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.add('glow-lime', 'shine');
+  setTimeout(() => el.classList.remove('glow-lime', 'shine'), 2000);
+}
+
+// Buttons inside the card: close first so the list animations are actually seen
+function detailAction(kind) {
+  const id = detailId;
+  const t = tasks.find(x => x.id === id);
+  if (!t) return;
+  if (kind === 'delete' && !confirm('Delete \u201c' + t.title + '\u201d? This can\u2019t be undone (apart from a backup or snapshot).')) return;
+  closeDetail();
+  setTimeout(() => {
+    if (kind === 'toggle') toggleTask(id);
+    else if (kind === 'repeat') repeatTask(id);
+    else if (kind === 'delete') {
+      animateChange(() => { tasks = tasks.filter(x => x.id !== id); save(); render(); }, null, 'delete');
+      showToast('Task deleted');
+    }
+  }, 340);
+}
+
+// Tap a task to open its card (taps on the checkbox and repeat button keep their own jobs)
+document.querySelector('.scroll-area').addEventListener('click', e => {
+  const el = e.target.closest('.task');
+  if (!el || e.target.closest('.cb') || e.target.closest('.repeat-btn')) return;
+  if (Date.now() - (window.__dragEndedAt || 0) < 600) return;
+  openDetail(el.dataset.id);
+});
 
 load();
 render();
